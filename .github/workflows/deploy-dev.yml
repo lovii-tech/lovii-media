@@ -1,0 +1,75 @@
+name: Deploy dev
+
+"on":
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag to deploy (default: sha-<commit>)'
+        required: false
+        type: string
+  workflow_run:
+    workflows: ['Build image']
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to dev
+    # Only deploy on successful build runs or manual dispatch from main.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      || github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dev
+
+    steps:
+      - name: Validate ref
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Deploy dev is allowed only from main."
+            exit 1
+          fi
+
+      - name: Resolve image tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ -n "${{ inputs.image_tag }}" ]; then
+              echo "tag=${{ inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag=sha-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "tag=sha-${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+          DEPLOY_PATH: ${{ secrets.DEV_PATH }}
+        with:
+          host: ${{ secrets.DEV_HOST }}
+          username: ${{ secrets.DEV_USER }}
+          key: ${{ secrets.DEV_SSH_KEY }}
+          envs: IMAGE_TAG,DEPLOY_PATH
+          script_stop: true
+          command_timeout: 10m
+          script: |
+            set -euo pipefail
+            : "${DEPLOY_PATH:?DEV_PATH secret is required}"
+            : "${IMAGE_TAG:?IMAGE_TAG is required}"
+            cd "$DEPLOY_PATH"
+            # Host must be preconfigured with GHCR pull access (or package is public).
+            export IMAGE_TAG="$IMAGE_TAG"
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d
+            docker image prune -f --filter "until=168h" || true
