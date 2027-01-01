@@ -27,7 +27,6 @@ class MediaService
         string $ownerRef,
         string $bytes,
         ?string $idempotencyKey = null,
-        ?string $sourceUrl = null,
     ): array {
         $idempotencyKey = ($idempotencyKey !== null && $idempotencyKey !== '') ? $idempotencyKey : null;
         $path = $this->buildPath($env, $purpose, $ownerRef, $idempotencyKey);
@@ -81,6 +80,20 @@ class MediaService
         string $sourceUrl,
         ?string $idempotencyKey = null,
     ): array {
+        $idempotencyKey = ($idempotencyKey !== null && $idempotencyKey !== '') ? $idempotencyKey : null;
+
+        // Idempotency replay: short-circuit before any remote fetch.
+        if ($idempotencyKey !== null) {
+            $path = $this->buildPath($env, $purpose, $ownerRef, $idempotencyKey);
+            if ($this->storage->exists($path)) {
+                try {
+                    return ['data' => $this->existingResponse($path), 'reason' => null];
+                } catch (Throwable $e) {
+                    // Corrupt/unreadable existing file: fall through to refetch.
+                }
+            }
+        }
+
         $validationError = $this->validateImportUrl($sourceUrl);
         if ($validationError !== null) {
             return ['data' => null, 'reason' => $validationError];
@@ -99,7 +112,6 @@ class MediaService
                 ownerRef: $ownerRef,
                 bytes: $bytes,
                 idempotencyKey: $idempotencyKey,
-                sourceUrl: $sourceUrl,
             );
 
             return ['data' => $data, 'reason' => null];
@@ -177,6 +189,8 @@ class MediaService
         try {
             $response = Http::timeout($timeout)
                 ->connectTimeout($timeout)
+                ->withoutRedirecting()
+                ->withOptions(['allow_redirects' => false])
                 ->withHeaders(['Accept' => 'image/*'])
                 ->get($url);
         } catch (ConnectionException $e) {
@@ -187,6 +201,11 @@ class MediaService
 
         if (! $response->successful()) {
             throw new RuntimeException('http_status_'.$response->status());
+        }
+
+        $contentLength = $response->header('Content-Length');
+        if (is_string($contentLength) && ctype_digit(trim($contentLength)) && (int) $contentLength > $maxBytes) {
+            throw new RuntimeException('max_bytes_exceeded');
         }
 
         $body = (string) $response->body();

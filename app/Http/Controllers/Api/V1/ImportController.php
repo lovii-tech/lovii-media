@@ -20,7 +20,7 @@ class ImportController extends Controller
         $validated = $request->validate([
             'source_url' => ['required', 'string', 'max:2048'],
             'purpose' => ['required', 'string', Rule::in((array) config('media.allowed_purposes', []))],
-            'owner_ref' => ['required', 'string', 'max:255'],
+            'owner_ref' => ['required', 'string', 'max:255', 'regex:/\\S/'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
         ]);
 

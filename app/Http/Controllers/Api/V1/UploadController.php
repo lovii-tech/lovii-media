@@ -22,7 +22,7 @@ class UploadController extends Controller
         $validated = $request->validate([
             'file' => ['required', 'file', 'mimetypes:image/jpeg,image/png,image/webp', 'max:'.$maxKb],
             'purpose' => ['required', 'string', Rule::in((array) config('media.allowed_purposes', []))],
-            'owner_ref' => ['required', 'string', 'max:255'],
+            'owner_ref' => ['required', 'string', 'max:255', 'regex:/\\S/'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
         ]);
 
@@ -48,7 +48,6 @@ class UploadController extends Controller
                 ownerRef: (string) $validated['owner_ref'],
                 bytes: $bytes,
                 idempotencyKey: isset($validated['idempotency_key']) ? (string) $validated['idempotency_key'] : null,
-                sourceUrl: null,
             );
         } catch (Throwable $e) {
             report($e);

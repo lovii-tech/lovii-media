@@ -21,6 +21,7 @@ RUN apk add --no-cache \
         opcache \
         gd \
         exif \
+        fileinfo \
     && rm -rf /var/cache/apk/*
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer

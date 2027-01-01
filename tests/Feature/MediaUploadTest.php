@@ -125,6 +125,22 @@ class MediaUploadTest extends TestCase
         $response->assertJsonValidationErrors(['owner_ref']);
     }
 
+    public function test_upload_rejects_whitespace_only_owner_ref(): void
+    {
+        $file = UploadedFile::fake()->image('photo.jpg', 100, 100);
+
+        $response = $this->post('/api/v1/uploads', [
+            'file' => $file,
+            'purpose' => 'catalog_product',
+            'owner_ref' => '   ',
+        ], [
+            'Authorization' => 'Bearer test-token-stg',
+        ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonValidationErrors(['owner_ref']);
+    }
+
     public function test_upload_idempotency_returns_same_record_and_no_duplicate_file(): void
     {
         $payload = [

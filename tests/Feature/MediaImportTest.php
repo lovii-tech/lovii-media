@@ -141,6 +141,78 @@ class MediaImportTest extends TestCase
         $this->assertCount(1, $files);
     }
 
+    public function test_import_idempotency_replay_short_circuits_before_remote_fetch(): void
+    {
+        $imageBytes = $this->makeJpegBytes(120, 80);
+
+        Http::fake([
+            'online.moysklad.ru/*' => Http::response($imageBytes, 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $payload = [
+            'source_url' => 'https://online.moysklad.ru/api/remap/1.2/download/abc123',
+            'purpose' => 'catalog_product',
+            'owner_ref' => 'ms-product-1',
+            'idempotency_key' => 'replay-key',
+        ];
+
+        $r1 = $this->postJson('/api/v1/imports', $payload, ['Authorization' => 'Bearer test-token-stg'])->assertOk();
+        $this->assertNotNull($r1->json('data.path'));
+
+        // Remote is now "down" — replay must NOT fetch and must still return existing data.
+        Http::fake([
+            'online.moysklad.ru/*' => Http::response('gateway error', 500),
+        ]);
+
+        $r2 = $this->postJson('/api/v1/imports', $payload, ['Authorization' => 'Bearer test-token-stg'])->assertOk();
+        $this->assertSame($r1->json('data.path'), $r2->json('data.path'));
+        $this->assertSame($r1->json('data.bytes'), $r2->json('data.bytes'));
+        Http::assertNothingSent();
+    }
+
+    public function test_import_fail_safe_on_redirect(): void
+    {
+        Http::fake([
+            'online.moysklad.ru/*' => Http::response('', 302, ['Location' => 'https://evil.example.com/payload.jpg']),
+        ]);
+
+        $response = $this->postJson('/api/v1/imports', [
+            'source_url' => 'https://online.moysklad.ru/api/remap/1.2/download/redirect',
+            'purpose' => 'catalog_product',
+            'owner_ref' => 'ms-product-redirect',
+        ], [
+            'Authorization' => 'Bearer test-token-stg',
+        ]);
+
+        $response->assertOk();
+        $response->assertJson(['data' => null]);
+        $this->assertStringContainsString('fetch_failed', (string) $response->json('reason'));
+    }
+
+    public function test_import_fail_safe_on_oversized_content_length(): void
+    {
+        $imageBytes = $this->makeJpegBytes(50, 50);
+
+        Http::fake([
+            'online.moysklad.ru/*' => Http::response($imageBytes, 200, [
+                'Content-Type' => 'image/jpeg',
+                'Content-Length' => '99999999',
+            ]),
+        ]);
+
+        $response = $this->postJson('/api/v1/imports', [
+            'source_url' => 'https://online.moysklad.ru/api/remap/1.2/download/huge',
+            'purpose' => 'catalog_product',
+            'owner_ref' => 'ms-product-huge',
+        ], [
+            'Authorization' => 'Bearer test-token-stg',
+        ]);
+
+        $response->assertOk();
+        $response->assertJson(['data' => null]);
+        $this->assertStringContainsString('max_bytes_exceeded', (string) $response->json('reason'));
+    }
+
     private function makeJpegBytes(int $width, int $height): string
     {
         $file = UploadedFile::fake()->image('source.jpg', $width, $height);
