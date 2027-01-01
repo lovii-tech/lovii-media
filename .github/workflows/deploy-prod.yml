@@ -62,6 +62,7 @@ jobs:
           host: ${{ secrets.PROD_HOST }}
           username: ${{ secrets.PROD_USER }}
           key: ${{ secrets.PROD_SSH_KEY }}
+          port: ${{ secrets.PROD_PORT }}
           envs: IMAGE_TAG,DEPLOY_PATH
           script_stop: true
           command_timeout: 15m
