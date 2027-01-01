@@ -1,0 +1,31 @@
+# PROD skeleton (single service).
+# One product-host service serves BOTH app-staging and app-prod.
+# Separation is by token (MEDIA_TOKEN_STG / MEDIA_TOKEN_PROD) + storage prefix stg/prod + env field in DB.
+# No two prod services.
+#
+# Static /media/* must be served by platform nginx with:
+#   Cache-Control: public, max-age=31536000, immutable
+# See docker/nginx/default.conf for reference.
+
+services:
+  media:
+    image: ghcr.io/lovii-tech/lovii-media:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    environment:
+      APP_ENV: production
+      AUTO_MIGRATE: "false" # run migrations explicitly during deploy
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - media_storage:/var/www/html/storage/app/media
+    healthcheck:
+      test: ["CMD-SHELL", "php-fpm-healthcheck || php -v >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  media_storage:
