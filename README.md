@@ -62,7 +62,7 @@ curl http://localhost:8088/up
 curl http://localhost:8088/api/v1/health
 ```
 
-The dev compose runs 3 services: `app` (php-fpm), `nginx` (static + fastcgi), `db` (postgres).
+The dev compose runs 3 services: `media` (php-fpm), `nginx` (static + fastcgi), `db` (postgres).
 
 ### Without Docker
 
