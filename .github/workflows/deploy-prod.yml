@@ -1,0 +1,77 @@
+name: Deploy prod
+
+"on":
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag to deploy (e.g. sha-<commit> or v1.2.3). Prefer deploying a released tag.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to prod
+    # Manual only. Allow main or version tags (prefer tags).
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: prod
+
+    steps:
+      - name: Validate ref
+        env:
+          GIT_REF: ${{ github.ref }}
+        run: |
+          if [ "$GIT_REF" != "refs/heads/main" ] && [[ "$GIT_REF" != refs/tags/v* ]]; then
+            echo "Deploy prod is allowed only from main or v* tags."
+            exit 1
+          fi
+          if [ "$GIT_REF" = "refs/heads/main" ]; then
+            echo "::warning::Deploying prod from main. Prefer deploying a released v* tag."
+          fi
+
+      - name: Validate image tag
+        env:
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          TAG="$INPUT_IMAGE_TAG"
+          if [ -z "$TAG" ]; then
+            echo "image_tag is required."
+            exit 1
+          fi
+          # Basic sanity check: allow sha-..., v* tags, or main.
+          if ! [[ "$TAG" =~ ^(sha-[a-f0-9]{7,40}|v[0-9A-Za-z._-]+|main|latest)$ ]]; then
+            echo "Unexpected image_tag format: $TAG"
+            echo "Allowed: sha-<commit>, v*, main, latest"
+            exit 1
+          fi
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          DEPLOY_PATH: ${{ secrets.PROD_PATH }}
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          envs: IMAGE_TAG,DEPLOY_PATH
+          script_stop: true
+          command_timeout: 15m
+          script: |
+            set -euo pipefail
+            : "${DEPLOY_PATH:?PROD_PATH secret is required}"
+            : "${IMAGE_TAG:?IMAGE_TAG is required}"
+            cd "$DEPLOY_PATH"
+            # Host must be preconfigured with GHCR pull access (or package is public).
+            export IMAGE_TAG="$IMAGE_TAG"
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d
+            docker image prune -f --filter "until=168h" || true

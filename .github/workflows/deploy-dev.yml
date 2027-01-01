@@ -1,0 +1,92 @@
+name: Deploy dev
+
+"on":
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag to deploy (default: sha-<commit>)'
+        required: false
+        type: string
+  workflow_run:
+    workflows: ['Build image']
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to dev
+    # Only deploy on successful build runs or manual dispatch from main.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      || github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dev
+
+    steps:
+      - name: Validate ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$GIT_REF" != "refs/heads/main" ]; then
+            echo "Deploy dev is allowed only from main."
+            exit 1
+          fi
+
+      - name: Resolve image tag
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          GIT_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_IMAGE_TAG" ]; then
+              TAG="$INPUT_IMAGE_TAG"
+            else
+              TAG="sha-${GIT_SHA}"
+            fi
+          else
+            TAG="sha-${HEAD_SHA}"
+          fi
+
+          # Defense in depth: allow only expected tag formats.
+          if ! [[ "$TAG" =~ ^(sha-[a-f0-9]{7,40}|v[0-9A-Za-z._-]+|main|latest)$ ]]; then
+            echo "Unexpected image_tag format: $TAG"
+            echo "Allowed: sha-<commit>, v*, main, latest"
+            exit 1
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+          DEPLOY_PATH: ${{ secrets.DEV_PATH }}
+        with:
+          host: ${{ secrets.DEV_HOST }}
+          username: ${{ secrets.DEV_USER }}
+          key: ${{ secrets.DEV_SSH_KEY }}
+          envs: IMAGE_TAG,DEPLOY_PATH
+          script_stop: true
+          command_timeout: 10m
+          script: |
+            set -euo pipefail
+            : "${DEPLOY_PATH:?DEV_PATH secret is required}"
+            : "${IMAGE_TAG:?IMAGE_TAG is required}"
+            cd "$DEPLOY_PATH"
+            # Host must be preconfigured with GHCR pull access (or package is public).
+            export IMAGE_TAG="$IMAGE_TAG"
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d
+            docker image prune -f --filter "until=168h" || true
