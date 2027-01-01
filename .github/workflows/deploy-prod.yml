@@ -26,19 +26,22 @@ jobs:
 
     steps:
       - name: Validate ref
+        env:
+          GIT_REF: ${{ github.ref }}
         run: |
-          REF="${GITHUB_REF}"
-          if [ "$REF" != "refs/heads/main" ] && [[ "$REF" != refs/tags/v* ]]; then
+          if [ "$GIT_REF" != "refs/heads/main" ] && [[ "$GIT_REF" != refs/tags/v* ]]; then
             echo "Deploy prod is allowed only from main or v* tags."
             exit 1
           fi
-          if [ "$REF" = "refs/heads/main" ]; then
+          if [ "$GIT_REF" = "refs/heads/main" ]; then
             echo "::warning::Deploying prod from main. Prefer deploying a released v* tag."
           fi
 
       - name: Validate image tag
+        env:
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
         run: |
-          TAG="${{ inputs.image_tag }}"
+          TAG="$INPUT_IMAGE_TAG"
           if [ -z "$TAG" ]; then
             echo "image_tag is required."
             exit 1

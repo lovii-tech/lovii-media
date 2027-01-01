@@ -32,24 +32,41 @@ jobs:
 
     steps:
       - name: Validate ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$GIT_REF" != "refs/heads/main" ]; then
             echo "Deploy dev is allowed only from main."
             exit 1
           fi
 
       - name: Resolve image tag
         id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          GIT_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ -n "${{ inputs.image_tag }}" ]; then
-              echo "tag=${{ inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_IMAGE_TAG" ]; then
+              TAG="$INPUT_IMAGE_TAG"
             else
-              echo "tag=sha-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+              TAG="sha-${GIT_SHA}"
             fi
           else
-            echo "tag=sha-${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+            TAG="sha-${HEAD_SHA}"
           fi
+
+          # Defense in depth: allow only expected tag formats.
+          if ! [[ "$TAG" =~ ^(sha-[a-f0-9]{7,40}|v[0-9A-Za-z._-]+|main|latest)$ ]]; then
+            echo "Unexpected image_tag format: $TAG"
+            echo "Allowed: sha-<commit>, v*, main, latest"
+            exit 1
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Deploy over SSH
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
