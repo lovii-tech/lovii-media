@@ -24,6 +24,9 @@ RUN apk add --no-cache \
         fileinfo \
     && rm -rf /var/cache/apk/*
 
+# PHP upload limits: service accepts up to 10MB (config/media.php), keep headroom.
+COPY docker/php/uploads.ini /usr/local/etc/php/conf.d/uploads.ini
+
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
