@@ -47,10 +47,10 @@ class MediaUploadTest extends TestCase
 
         $data = $response->json('data');
         $this->assertSame('image/webp', $data['mime']);
-        $this->assertLessThanOrEqual(1200, $data['width']);
-        $this->assertLessThanOrEqual(1200, $data['height']);
-        $this->assertSame(1200, $data['width']);
-        $this->assertSame(900, $data['height']);
+        $this->assertLessThanOrEqual(800, $data['width']);
+        $this->assertLessThanOrEqual(800, $data['height']);
+        $this->assertSame(800, $data['width']);
+        $this->assertSame(600, $data['height']);
         $this->assertGreaterThan(0, $data['bytes']);
         $this->assertStringEndsWith('.webp', $data['path']);
         $this->assertStringStartsWith('http://media.test/media/stg/catalog_product/', $data['url']);
@@ -174,6 +174,89 @@ class MediaUploadTest extends TestCase
         $this->assertFileExists($this->storageRoot.'/'.$d1['path']);
         $files = glob($this->storageRoot.'/stg/catalog_product/*.webp');
         $this->assertCount(1, $files);
+    }
+
+    public function test_upload_flattens_transparent_png_to_white_background_catalog_product(): void
+    {
+        $file = $this->makeTransparentPngUpload('transparent.png', 200, 100);
+
+        $response = $this->post('/api/v1/uploads', [
+            'file' => $file,
+            'purpose' => 'catalog_product',
+            'owner_ref' => 'product-transparent',
+        ], [
+            'Authorization' => 'Bearer test-token-stg',
+        ]);
+
+        $response->assertOk();
+        $data = $response->json('data');
+        $this->assertSame('image/webp', $data['mime']);
+        $this->assertSame(200, $data['width']);
+        $this->assertSame(100, $data['height']);
+
+        $fullPath = $this->storageRoot.'/'.$data['path'];
+        $this->assertFileExists($fullPath);
+        $this->assertImageCornerIsWhite($fullPath);
+    }
+
+    public function test_upload_flattens_transparent_png_to_white_background_merchant_logo_and_respects_800px(): void
+    {
+        $file = $this->makeTransparentPngUpload('logo.png', 1600, 800);
+
+        $response = $this->post('/api/v1/uploads', [
+            'file' => $file,
+            'purpose' => 'merchant_logo',
+            'owner_ref' => 'merchant-1',
+        ], [
+            'Authorization' => 'Bearer test-token-stg',
+        ]);
+
+        $response->assertOk();
+        $data = $response->json('data');
+        $this->assertSame('image/webp', $data['mime']);
+        $this->assertSame(800, $data['width']);
+        $this->assertSame(400, $data['height']);
+        $this->assertStringStartsWith('stg/merchant_logo/', $data['path']);
+
+        $fullPath = $this->storageRoot.'/'.$data['path'];
+        $this->assertFileExists($fullPath);
+        $this->assertImageCornerIsWhite($fullPath);
+    }
+
+    private function makeTransparentPngUpload(string $name, int $width, int $height): UploadedFile
+    {
+        $im = imagecreatetruecolor($width, $height);
+        imagesavealpha($im, true);
+        $transparent = imagecolorallocatealpha($im, 0, 0, 0, 127);
+        imagefill($im, 0, 0, $transparent);
+
+        // Add a non-transparent red rectangle in the middle so the image is not fully empty.
+        $red = imagecolorallocatealpha($im, 255, 0, 0, 0);
+        imagefilledrectangle($im, (int) ($width / 4), (int) ($height / 4), (int) ($width * 3 / 4), (int) ($height * 3 / 4), $red);
+
+        $tmp = tempnam(sys_get_temp_dir(), 'png_');
+        imagepng($im, $tmp);
+        imagedestroy($im);
+
+        return new UploadedFile($tmp, $name, 'image/png', null, true);
+    }
+
+    private function assertImageCornerIsWhite(string $path): void
+    {
+        $contents = file_get_contents($path);
+        $this->assertNotFalse($contents);
+        $im = imagecreatefromstring($contents);
+        $this->assertNotFalse($im);
+
+        $rgb = imagecolorat($im, 0, 0);
+        $colors = imagecolorsforindex($im, $rgb);
+        imagedestroy($im);
+
+        $this->assertSame(255, $colors['red'], 'Corner red channel should be white');
+        $this->assertSame(255, $colors['green'], 'Corner green channel should be white');
+        $this->assertSame(255, $colors['blue'], 'Corner blue channel should be white');
+        // Alpha: 0 = opaque in GD.
+        $this->assertSame(0, $colors['alpha'], 'Corner should be fully opaque');
     }
 
     private function deleteDir(string $dir): void
