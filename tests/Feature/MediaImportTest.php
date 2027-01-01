@@ -213,6 +213,34 @@ class MediaImportTest extends TestCase
         $this->assertStringContainsString('max_bytes_exceeded', (string) $response->json('reason'));
     }
 
+    public function test_import_flattens_transparent_png_to_white_and_respects_800px(): void
+    {
+        $imageBytes = $this->makeTransparentPngBytes(1600, 1200);
+
+        Http::fake([
+            'online.moysklad.ru/*' => Http::response($imageBytes, 200, ['Content-Type' => 'image/png']),
+        ]);
+
+        $response = $this->postJson('/api/v1/imports', [
+            'source_url' => 'https://online.moysklad.ru/api/remap/1.2/download/logo-transparent',
+            'purpose' => 'merchant_logo',
+            'owner_ref' => 'merchant-import-1',
+        ], [
+            'Authorization' => 'Bearer test-token-stg',
+        ]);
+
+        $response->assertOk();
+        $response->assertJsonPath('reason', null);
+        $data = $response->json('data');
+        $this->assertSame('image/webp', $data['mime']);
+        $this->assertSame(800, $data['width']);
+        $this->assertSame(600, $data['height']);
+
+        $fullPath = $this->storageRoot.'/'.$data['path'];
+        $this->assertFileExists($fullPath);
+        $this->assertImageCornerIsWhite($fullPath);
+    }
+
     private function makeJpegBytes(int $width, int $height): string
     {
         $file = UploadedFile::fake()->image('source.jpg', $width, $height);
@@ -220,6 +248,44 @@ class MediaImportTest extends TestCase
         $this->assertNotFalse($bytes);
 
         return $bytes;
+    }
+
+    private function makeTransparentPngBytes(int $width, int $height): string
+    {
+        $im = imagecreatetruecolor($width, $height);
+        imagesavealpha($im, true);
+        $transparent = imagecolorallocatealpha($im, 0, 0, 0, 127);
+        imagefill($im, 0, 0, $transparent);
+
+        $red = imagecolorallocatealpha($im, 255, 0, 0, 0);
+        imagefilledrectangle($im, (int) ($width / 4), (int) ($height / 4), (int) ($width * 3 / 4), (int) ($height * 3 / 4), $red);
+
+        $tmp = tempnam(sys_get_temp_dir(), 'png_');
+        imagepng($im, $tmp);
+        imagedestroy($im);
+
+        $bytes = file_get_contents($tmp);
+        @unlink($tmp);
+        $this->assertNotFalse($bytes);
+
+        return $bytes;
+    }
+
+    private function assertImageCornerIsWhite(string $path): void
+    {
+        $contents = file_get_contents($path);
+        $this->assertNotFalse($contents);
+        $im = imagecreatefromstring($contents);
+        $this->assertNotFalse($im);
+
+        $rgb = imagecolorat($im, 0, 0);
+        $colors = imagecolorsforindex($im, $rgb);
+        imagedestroy($im);
+
+        $this->assertSame(255, $colors['red'], 'Corner red channel should be white');
+        $this->assertSame(255, $colors['green'], 'Corner green channel should be white');
+        $this->assertSame(255, $colors['blue'], 'Corner blue channel should be white');
+        $this->assertSame(0, $colors['alpha'], 'Corner should be fully opaque');
     }
 
     private function deleteDir(string $dir): void

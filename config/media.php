@@ -37,8 +37,8 @@ return [
     'allowed_purposes' => ['catalog_product', 'merchant_logo'],
 
     'image' => [
-        'max_width' => 1200,
-        'max_height' => 1200,
+        'max_width' => 800,
+        'max_height' => 800,
         'format' => 'webp',
         'quality' => 82,
     ],

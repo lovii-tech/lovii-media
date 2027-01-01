@@ -13,11 +13,11 @@ class ImageProcessor
 
     public function __construct(?ImageManager $manager = null)
     {
-        $this->manager = $manager ?? new ImageManager(new Driver());
+        $this->manager = $manager ?? new ImageManager(new Driver);
     }
 
     /**
-     * Normalize an image: EXIF-orient, scaleDown 1200x1200, encode WebP q=82.
+     * Normalize an image: EXIF-orient, scaleDown to max bounds, flatten transparency to white, encode WebP q=82.
      *
      * @return array{contents:string,mime:string,width:int,height:int,bytes:int,checksum:string}
      */
@@ -36,17 +36,21 @@ class ImageProcessor
             // Fail-safe: keep original orientation if EXIF handling fails.
         }
 
-        $maxW = (int) config('media.image.max_width', 1200);
-        $maxH = (int) config('media.image.max_height', 1200);
+        $maxW = (int) config('media.image.max_width', 800);
+        $maxH = (int) config('media.image.max_height', 800);
         $quality = (int) config('media.image.quality', 82);
 
         $image->scaleDown($maxW, $maxH);
 
-        $encoded = $image->toWebp($quality);
+        // Flatten transparency to a white background (storefront-safe for logos/products).
+        $canvas = $this->manager->create($image->width(), $image->height())->fill('ffffff');
+        $canvas->place($image, 'top-left');
+
+        $encoded = $canvas->toWebp($quality);
         $contents = (string) $encoded;
 
-        $width = $image->width();
-        $height = $image->height();
+        $width = $canvas->width();
+        $height = $canvas->height();
 
         if ($width < 1 || $height < 1) {
             throw new RuntimeException('Processed image has invalid dimensions.');
